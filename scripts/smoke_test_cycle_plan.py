@@ -87,6 +87,9 @@ check("kind: briefing reply", cp.classify_state_file("2026-10-20-1030-awaiting-r
 # -awaiting-digest-") would have routed it to the transcript branch.
 check("kind: digest (no trailing dash)", cp.classify_state_file("2026-10-19-1000-awaiting-digest.md"), cp.KIND_DIGEST)
 check("kind: transcript", cp.classify_state_file("2026-10-20-1030-awaiting-alex-sam-fortnightly-1-1.md"), cp.KIND_TRANSCRIPT)
+check("kind: misnamed follow-up without requested_at is a reply",
+      cp.classify_state_file("2026-10-20-1030-awaiting-alex-sam-weekly.md", "thread_id: x\ncreated_at: 2026-10-20T11:00:00Z\n"),
+      cp.KIND_REPLY)
 check("kind: not a state file", cp.classify_state_file("2026-10-20-1030-alex-sam-fortnightly-1-1.md"), None)
 check("kind: content wins over a 'reply-' meeting slug",
       cp.classify_state_file("2026-10-20-1030-awaiting-reply-strategy.md", "thread_id: x\nrequested_at: 2026-10-20T10:00:00Z\n"),

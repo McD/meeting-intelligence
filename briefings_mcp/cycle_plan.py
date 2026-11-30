@@ -118,6 +118,10 @@ def classify_state_file(name: str, text: Optional[str] = None) -> Optional[str]:
         return KIND_REPLY
     if "-awaiting-digest" in name:
         return KIND_DIGEST
+    # A misnamed follow-up file (`-awaiting-<slug>` without `reply-`) has no `requested_at`,
+    # so as a transcript request it would never expire. Without it, it's a reply thread.
+    if text is not None:
+        return KIND_REPLY
     return KIND_TRANSCRIPT
 
 
