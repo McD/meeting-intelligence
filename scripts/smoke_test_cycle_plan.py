@@ -189,6 +189,11 @@ check("expiry: digest at 31 days", cp.is_expired({"created_at": iso(NOW - timede
 check("expiry: transcript at 6 days", cp.is_expired({"requested_at": iso(NOW - timedelta(days=6))}, cp.KIND_TRANSCRIPT, NOW), False)
 check("expiry: transcript at 8 days", cp.is_expired({"requested_at": iso(NOW - timedelta(days=8))}, cp.KIND_TRANSCRIPT, NOW), True)
 check("expiry: unparseable timestamp never expires", cp.is_expired({"created_at": "soon"}, cp.KIND_REPLY, NOW), False)
+BRIEF = "2026-10-12-1030-awaiting-reply-briefing-alex.md"
+check("expiry: briefing reply at 6 days", cp.is_expired({"created_at": iso(NOW - timedelta(days=6))}, cp.KIND_REPLY, NOW, BRIEF), False)
+check("expiry: briefing reply at 8 days", cp.is_expired({"created_at": iso(NOW - timedelta(days=8))}, cp.KIND_REPLY, NOW, BRIEF), True)
+check("expiry: follow-up reply at 8 days stays open",
+      cp.is_expired({"created_at": iso(NOW - timedelta(days=8))}, cp.KIND_REPLY, NOW, "2026-10-12-1030-awaiting-reply-alex.md"), False)
 
 # ── whole-cycle plan + gate ───────────────────────────────────────────────────
 state_files = {
@@ -229,6 +234,27 @@ gone = cp.build_plan([], NOW, {"2026-10-19-1000-awaiting-digest.md": state_files
                      {"td": cp.FetchError("missing", missing=True)}, MY, tz=LISBON)
 check("gate: deleted thread does not wake Claude every cycle", gone["needs_followup"], False)
 check("plan: deleted thread surfaces as an issue", len(gone["issues"]), 1)
+
+OLD_D, NEW_D = "2026-10-15-1000-awaiting-digest.md", "2026-10-19-1000-awaiting-digest.md"
+two = {OLD_D: 'thread_id: to\ncreated_at: 2026-10-15T12:00:00Z\nbot_sent_ids: ["to"]\n', NEW_D: state_files[NEW_D]}
+sup = cp.build_plan([], NOW, two, {"to": [msg("to")], "td": [msg("td")]}, MY, tz=LISBON)
+check("digest: an older digest closes once a newer one exists", sup["remove"], [OLD_D])
+check("digest: the newest digest stays open", [r["status"] for r in sup["state_files"] if r["file"] == NEW_D], [cp.T_NO_REPLY])
+pending = cp.build_plan([], NOW, two, {"to": [msg("to"), msg("u5", user)], "td": [msg("td")]}, MY, tz=LISBON)
+check("digest: an older digest with a pending reply stays until it's processed",
+      ([r["file"] for r in pending["state_files_to_process"]], pending["remove"]), ([OLD_D], []))
+unfetched = cp.build_plan([], NOW, two, {"to": cp.FetchError("network"), "td": [msg("td")]}, MY, tz=LISBON)
+check("digest: an older digest whose thread couldn't be fetched stays", unfetched["remove"], [])
+
+from briefings_mcp import health
+check("health: threads counted by meeting, removed files skipped", health.open_threads_summary({"state_files": [
+    {"file": "2026-10-12-1030-awaiting-reply-briefing-alex.md", "kind": "reply", "status": "no_reply"},
+    {"file": "2026-10-12-1030-awaiting-reply-alex.md", "kind": "reply", "status": "no_reply"},
+    {"file": "2026-10-14-0900-awaiting-reply-sam.md", "kind": "reply", "status": "processed"},
+    {"file": "2026-09-01-0900-awaiting-reply-old.md", "kind": "reply", "status": "expired"},
+    {"file": OLD_D, "kind": "digest", "status": "superseded"},
+    {"file": NEW_D, "kind": "digest", "status": "no_reply"},
+]}), "2 meetings, 1 digest, 0 transcript requests")
 
 # ── briefing gate parity with the old inline scheduler gate ──────────────────
 soon = event("Soon", NOW + timedelta(minutes=30), NOW + timedelta(minutes=60))

@@ -61,6 +61,8 @@ ACTIONABLE_THREAD_STATUSES = (T_NEW, T_UNKNOWN)
 FOLLOWUP_WINDOW = timedelta(days=2)
 TRANSCRIPT_GRACE = timedelta(minutes=75)
 EXPIRY = {KIND_REPLY: ("created_at", 30), KIND_DIGEST: ("created_at", 30), KIND_TRANSCRIPT: ("requested_at", 7)}
+# A pre-meeting briefing is only useful until the meeting, so its reply thread closes sooner.
+BRIEFING_EXPIRY_DAYS = 7
 
 
 class FetchError(Exception):
@@ -330,10 +332,16 @@ def thread_status(messages: list[dict], state: dict, kind: str, my_email: str) -
     return T_NEW
 
 
-def is_expired(state: dict, kind: str, now: datetime) -> bool:
+def is_briefing_reply(name: str) -> bool:
+    return "-awaiting-reply-briefing-" in name
+
+
+def is_expired(state: dict, kind: str, now: datetime, name: str = "") -> bool:
     if kind not in EXPIRY:
         return False
     field, days = EXPIRY[kind]
+    if kind == KIND_REPLY and is_briefing_reply(name):
+        days = BRIEFING_EXPIRY_DAYS
     ts = parse_ts(state.get(field))
     return bool(ts) and now - ts > timedelta(days=days)
 
@@ -344,7 +352,7 @@ def threads_needed(state_files: dict[str, str], now: datetime) -> dict[str, str]
     for name, text in state_files.items():
         kind = classify_state_file(name, text)
         state = parse_state_file(text)
-        if kind in (None, KIND_WHY) or is_expired(state, kind, now):
+        if kind in (None, KIND_WHY) or is_expired(state, kind, now, name):
             continue
         if state.get("thread_id"):
             need[name] = state["thread_id"]
@@ -378,7 +386,7 @@ def build_plan(events: Optional[list[dict]], now: datetime, state_files: dict[st
         if kind == KIND_WHY:
             row["status"] = "retire"
             remove.append(name)
-        elif is_expired(state, kind, now):
+        elif is_expired(state, kind, now, name):
             row["status"] = "expired"
             remove.append(name)
         elif not row["thread_id"]:
@@ -401,6 +409,15 @@ def build_plan(events: Optional[list[dict]], now: datetime, state_files: dict[st
                 row["status"] = thread_status(got, state, kind, my_email)
                 row["last_msg_id"] = got[-1].get("id", "") if got else ""
         sf_rows.append(row)
+
+    # Only the newest digest stays open. An older one closes once nothing on it is waiting
+    # to be processed; a reply still pending (or a thread that couldn't be fetched) keeps it.
+    digests = sorted(r["file"] for r in sf_rows if r["kind"] == KIND_DIGEST and r["status"] != "expired")
+    for r in sf_rows:
+        if (r["kind"] == KIND_DIGEST and digests and r["file"] != digests[-1]
+                and r["status"] not in ACTIONABLE_THREAD_STATUSES and r["status"] != "expired"):
+            r["status"] = "superseded"
+            remove.append(r["file"])
 
     to_process = [r for r in sf_rows if r["status"] in ACTIONABLE_THREAD_STATUSES]
 
@@ -561,8 +578,12 @@ def main(argv: Optional[list[str]] = None) -> int:
                 _log(bdir, f"Retiring Phase 1 awaiting-why file: {name} — feature replaced in Phase 2")
             elif r["kind"] == KIND_TRANSCRIPT:
                 _log(bdir, f"Transcript request expired for {r['meeting'] or name} — no reply received")
+            elif r["status"] == "superseded":
+                _log(bdir, f"Awaiting-digest closed — superseded by a newer digest: {name}")
             elif r["kind"] == KIND_DIGEST:
                 _log(bdir, f"Awaiting-digest expired — no reply within 30 days for {name}")
+            elif is_briefing_reply(name):
+                _log(bdir, f"Briefing reply thread expired for {r['meeting'] or name} — no reply within {BRIEFING_EXPIRY_DAYS} days")
             else:
                 _log(bdir, f"Awaiting-reply expired for {r['meeting'] or name} — no reply within 30 days")
         plan["removed"] = plan.pop("remove")

@@ -119,13 +119,30 @@ def build_report(log_lines: Iterable[str], now: datetime, plan: Optional[dict], 
         parts.append("<h3>Housekeeping</h3>" + ul(hk))
 
     if plan is not None:
-        by_kind: dict[str, int] = {}
-        for r in plan.get("state_files", []):
-            by_kind[r["kind"]] = by_kind.get(r["kind"], 0) + 1
-        waiting = ", ".join(f"{v} {k}" for k, v in sorted(by_kind.items())) or "none"
         parts.append("<h3>Waiting on you</h3>" + ul([
-            f"Open reply threads: {waiting}. Each expires on its own (30 days for replies and digests, 7 for transcript requests)."]))
+            f"Open: {open_threads_summary(plan)}. Each closes on its own: follow-ups after 30 days, "
+            "briefings after 7, a digest when the next one is sent, transcript requests after 7."]))
     return subject, "".join(parts)
+
+
+def open_threads_summary(plan: dict) -> str:
+    """Open reply threads counted by meeting, not by file: a meeting's briefing and
+    follow-up threads share its date-time stamp. Files removed this cycle don't count."""
+    meetings: set[str] = set()
+    digests = transcripts = 0
+    for r in plan.get("state_files", []):
+        if r.get("status") in ("expired", "retire", "superseded"):
+            continue
+        if r["kind"] == "digest":
+            digests += 1
+        elif r["kind"] == "transcript":
+            transcripts += 1
+        elif r["kind"] == "reply":
+            meetings.add(r.get("file", "")[:15])
+    parts = [f"{len(meetings)} meeting{'s' * (len(meetings) != 1)}",
+             f"{digests} digest{'s' * (digests != 1)}",
+             f"{transcripts} transcript request{'s' * (transcripts != 1)}"]
+    return ", ".join(parts)
 
 
 def main(argv: Optional[list[str]] = None) -> int:

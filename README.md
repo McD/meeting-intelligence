@@ -332,7 +332,7 @@ Every follow-up invites four reply keywords on its email thread. The scheduler p
 - `expand: <request>` — re-fetches the meeting transcript (Gemini Doc, Teams Recap, or local MacWhisper file) and runs Claude with your specific ask. Example: `expand: write up the industry overview as a one-pager`. You can also paste a transcript inline below the `expand:` line (≥500 chars; line breaks not required, single-paragraph pastes work) — handy on briefing threads, where the original meeting hasn't happened yet but you want to use a transcript from a different meeting. The result lands as a reply in the same email thread (and Slack channel if `~/.slack_webhook` is configured).
 - `quote: <topic>` — returns 3 to 6 direct quotes from the transcript where speakers discuss the topic. Same transcript resolution as `expand:` (inline-paste, then `transcript_source`). Useful for pulling out the actual lines someone said about a thing.
 - `cancel` — drops the reply thread for this meeting. The state file is deleted.
-- `extend` — resets the 30-day expiry clock. Use when you want to come back to a meeting weeks later.
+- `extend` — resets the expiry clock (30 days for a follow-up, 7 for a pre-meeting briefing). Use when you want to come back to a meeting weeks later.
 
 Each follow-up email ends with a one-line footer listing these keywords. Anything else replied to the thread gets a one-line "didn't recognize that keyword" response so you know the system saw your message.
 
@@ -400,6 +400,8 @@ Reply to the digest email to update commitment state. The scheduler picks up rep
 - `send: 2` — fire Nudge draft 2 to its recipient via Gmail
 - `cancel` — drop the awaiting-digest thread (state file deleted, no further polling)
 - `extend` — reset the 30-day expiry clock on the awaiting-digest state file
+
+Only the newest digest thread stays open. When the next digest goes out, the older thread closes, after any reply already on it has been processed.
 
 Each section is capped at 15 items per digest, oldest first (so reply keyword positions stay stable across digests — `done: 3` always refers to the same item as long as nothing above it has been resolved); the newer overflow is kept in the ledger and counted in an italic "…and N more older items hidden" line. The cap shrinks naturally as you reply `done:` / `done-owed:` / `drop:` / `not-mine:` / `drop-owed:` and older items become visible.
 
