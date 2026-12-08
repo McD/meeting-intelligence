@@ -472,7 +472,22 @@ def _gws_error(err: dict) -> FetchError:
 
 
 def _gws_json(gws: str, args: list[str], timeout: int = 45) -> dict:
-    """Run gws and decode its JSON, raising FetchError on any failure."""
+    """Run gws and decode its JSON, raising FetchError on any failure.
+
+    A plain 401 (Google rejecting the access token) is retried once. On
+    2026-12-08 a run just after DarkWake got "invalid authentication
+    credentials" on one thread, and a hand check seconds later worked. The
+    token had lapsed during sleep and gws refreshed it on the next call.
+    """
+    try:
+        return _gws_json_once(gws, args, timeout)
+    except FetchError as e:
+        if not str(e).startswith("gws error 401"):
+            raise
+    return _gws_json_once(gws, args, timeout)
+
+
+def _gws_json_once(gws: str, args: list[str], timeout: int) -> dict:
     try:
         p = subprocess.run([gws, *args], capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:

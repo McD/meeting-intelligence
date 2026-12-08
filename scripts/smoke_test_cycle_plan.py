@@ -230,6 +230,40 @@ check("fetch: gws no-network 401 is labelled a network failure, not auth",
 check("fetch: a real 401 keeps its code", str(cp._gws_error({"code": 401, "message": "Invalid Credentials"})), "gws error 401: Invalid Credentials")
 check("fetch: 404 marks the thread missing", cp._gws_error({"code": 404, "message": "Not Found"}).missing, True)
 
+# A stub gws that fails with the given errors in turn, then succeeds.
+import json, os, tempfile
+def stub_gws(*errors):
+    d = tempfile.mkdtemp()
+    with open(os.path.join(d, "n"), "w") as f:
+        f.write("0")
+    bodies = [json.dumps({"error": e}) for e in errors]
+    path = os.path.join(d, "gws")
+    with open(path, "w") as f:
+        f.write(f"""#!{sys.executable}
+import json, os
+c = os.path.join({d!r}, "n"); n = int(open(c).read()); open(c, "w").write(str(n + 1))
+bodies = {bodies!r}
+print(bodies[n] if n < len(bodies) else json.dumps({{"messages": [], "calls": n + 1}}))
+""")
+    os.chmod(path, 0o755)
+    return path
+
+expired = {"code": 401, "message": "Request had invalid authentication credentials."}
+check("fetch: an expired-token 401 is retried once and succeeds",
+      cp._gws_json(stub_gws(expired), [])["calls"], 2)
+try:
+    cp._gws_json(stub_gws(expired, expired), [])
+    twice = None
+except cp.FetchError as e:
+    twice = str(e).startswith("gws error 401")
+check("fetch: a second 401 is reported, not retried again", twice, True)
+try:
+    cp._gws_json(stub_gws({"code": 404, "message": "Not Found"}), [])
+    nf = None
+except cp.FetchError as e:
+    nf = e.missing
+check("fetch: a 404 is not retried", nf, True)
+
 gone = cp.build_plan([], NOW, {"2026-10-19-1000-awaiting-digest.md": state_files["2026-10-19-1000-awaiting-digest.md"]},
                      {"td": cp.FetchError("missing", missing=True)}, MY, tz=LISBON)
 check("gate: deleted thread does not wake Claude every cycle", gone["needs_followup"], False)
