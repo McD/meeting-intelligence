@@ -1,0 +1,21 @@
+#!/bin/bash
+# Sign gws in to Google with only the access meeting-intelligence needs.
+#
+# A plain `gws auth login` asks for broad scopes (Gmail modify, full Drive,
+# Docs/Slides/Sheets edit, Cloud admin). The system only reads Calendar, Gmail,
+# Drive and Docs, and sends mail through briefings_mcp.send, so a run steered by
+# a crafted email can't trash mail or edit and share files. Use this whenever the
+# scheduler says the gws sign-in has expired.
+#
+# Scopes: Calendar read, Gmail read + send, Drive read, Docs read, identity.
+set -euo pipefail
+
+SCOPES="https://www.googleapis.com/auth/calendar.readonly"
+SCOPES+=",https://www.googleapis.com/auth/gmail.readonly"
+SCOPES+=",https://www.googleapis.com/auth/gmail.send"
+SCOPES+=",https://www.googleapis.com/auth/drive.readonly"
+SCOPES+=",https://www.googleapis.com/auth/documents.readonly"
+SCOPES+=",openid,email,profile"
+
+GWS="$(command -v gws || echo /opt/homebrew/bin/gws)"
+exec "$GWS" auth login --scopes "$SCOPES"

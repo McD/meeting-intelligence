@@ -8,6 +8,17 @@ All notable changes to meeting-intelligence are noted here. The format is loosel
 
 ### Changed
 
+- **Least-privilege Google access.** `briefings-gws-login` (installed to
+  `~/.local/bin`) signs `gws` in with Calendar, Gmail, Drive and Docs read plus
+  Gmail send, instead of the broad default. Use it instead of plain
+  `gws auth login`, which would restore broad access; the expiry alert now says
+  so. The Claude allow rules installed by `update.sh` and `install.sh` drop
+  blanket `gws`, `python3` and `curl` for read-only `gws` commands.
+- **Digest nudges go through the send helper** (`briefings_mcp.send nudge`).
+  It reads recipient, subject and body from the awaiting-digest file and
+  refuses unless the trigger is your own reply on that digest's thread, so
+  nothing else can make the system email another person. Raw
+  `gws gmail +send` is no longer used by any command.
 - **Ledger entries older than 60 days are now deleted** (`ledger.purge_older_than`).
   The Monday housekeeping runs it after auto-expiry, then drops the
   `decisions.db` cache so purged entries don't linger there, and the weekly

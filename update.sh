@@ -132,6 +132,9 @@ mkdir -p ~/.local/bin
 cp "$SCRIPT_DIR/scripts/claude-tcc-unstick" ~/.local/bin/claude-tcc-unstick
 chmod +x ~/.local/bin/claude-tcc-unstick
 ok "claude-tcc-unstick installed to ~/.local/bin/."
+cp "$SCRIPT_DIR/scripts/briefings-gws-login" ~/.local/bin/briefings-gws-login
+chmod +x ~/.local/bin/briefings-gws-login
+ok "briefings-gws-login installed to ~/.local/bin/ (signs gws in with read + send-only access)."
 
 # ── Refresh briefings_mcp runtime ────────────────────────────────────────────
 # Editable install means git pull above has already propagated source changes;
@@ -195,12 +198,23 @@ REQUIRED = [
     # Space-before-wildcard is the current Claude Code pattern form. Historical
     # colon-form (`Bash(foo:*)`) was silently no-op'd by a Claude Code syntax
     # migration in mid-2026, causing prompt-flood regressions — do NOT revert.
-    "Bash(gws *)", "Bash(python3 *)", "Bash(curl *)", "Bash(date *)",
+    # Read-only gws commands only. Sends go through briefings_mcp.send, so a run
+    # steered by a crafted email can't write to Gmail or Drive, or mail anyone the
+    # user didn't ask it to. No blanket python3/curl: either would reach Google or
+    # the network around these rules (removed 2026-12-18).
+    "Bash(gws calendar events list *)", "Bash(gws calendar events get *)",
+    "Bash(gws gmail users threads get *)", "Bash(gws gmail users messages list *)",
+    "Bash(gws gmail users messages get *)", "Bash(gws gmail +read *)",
+    "Bash(gws drive files list *)", "Bash(gws drive files get *)", "Bash(gws drive files export *)",
+    "Bash(~/.briefings/venv/bin/python3 -m briefings_mcp.transcripts *)",
+    "Bash(~/.briefings/venv/bin/python3 -m briefings_mcp.cycle_plan *)",
+    "Bash(date *)",
     "Bash(ls *)", "Bash(find *)", "Bash(grep *)", "Bash(mv *)",
     "Bash(chmod *)", "Bash(cat *)", "Bash(readlink *)", "Bash(echo *)",
     "Bash(sqlite3 *)",
-    # Self-only email helper (briefings_mcp/send.py). Narrow on purpose: it can only
-    # email MY_EMAIL or reply to MY_EMAIL's own messages, so it is safe to pre-approve,
+    # Email helper (briefings_mcp/send.py). Narrow on purpose: it can only email
+    # MY_EMAIL, reply to MY_EMAIL's own messages, or send a digest nudge the user
+    # asked for from their own reply on that digest's thread, so it is safe to pre-approve,
     # and pre-approving it keeps auto mode's classifier from blocking reply sends
     # (2026-10-20). Both path forms, because the rule matches the typed command.
     "Bash(~/.briefings/venv/bin/python3 -m briefings_mcp.send *)",

@@ -487,6 +487,69 @@ for frm, want in [(f"Me <{MY}>", "ok"), (f"<{MY.upper()}>", "ok"), ("Eve <eve@ev
         got = "refused"
     check(f"send: reply target {frm or '(empty)'!r}", got, want)
 
+# ── briefings_mcp.send nudge: digest nudges are the only mail to other people ──
+with tempfile.TemporaryDirectory() as td:
+    root = Path(td) / "Briefings"; root.mkdir()
+    nudges = [{"to": "alex@example.com", "subject": "Quick nudge", "body": "Any update on the memo?"},
+              {"to": "alex@example.com, eve@evil.example", "subject": "s", "body": "b"},
+              {"to": "sam@example.com", "subject": "", "body": "b"}]
+    digest = root / "2026-12-21-1000-awaiting-digest.md"
+    digest.write_text(f"thread_id: T-DIGEST\ncreated_at: 2026-12-21T10:00:00Z\nnudges: {json.dumps(nudges)}\n")
+    other = root / "2026-12-21-1000-awaiting-reply-x.md"; other.write_text(digest.read_text())
+
+    def nudge_outcome(path, idx):
+        try:
+            return snd.load_nudge(str(path), idx, root)[1]["to"]
+        except snd.Refused:
+            return "refused"
+    check("nudge: #1 loads its recipient from the file", nudge_outcome(digest, 1), "alex@example.com")
+    check("nudge: two recipients in one field refused", nudge_outcome(digest, 2), "refused")
+    check("nudge: empty subject refused", nudge_outcome(digest, 3), "refused")
+    check("nudge: index past the end refused", nudge_outcome(digest, 4), "refused")
+    check("nudge: index 0 refused", nudge_outcome(digest, 0), "refused")
+    check("nudge: non-digest state file refused", nudge_outcome(other, 1), "refused")
+    for name, frm, thread, want in [("your reply on the digest thread", f"Me <{MY}>", "T-DIGEST", "ok"),
+                                    ("your reply on another thread", f"Me <{MY}>", "T-OTHER", "refused"),
+                                    ("a third party on the digest thread", "Eve <eve@evil.example>", "T-DIGEST", "refused")]:
+        try:
+            snd.check_nudge_trigger(frm, thread, "T-DIGEST", MY); got = "ok"
+        except snd.Refused:
+            got = "refused"
+        check(f"nudge trigger: {name}", got, want)
+
+    # End to end through main() with a fake gws that logs what it was asked to send.
+    log = Path(td) / "gws.log"
+    fake = Path(td) / "gws"
+    fake.write_text(f"""#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+open({str(log)!r}, "a").write(json.dumps(args) + "\\n")
+if args[:4] == ["gmail", "users", "messages", "get"]:
+    mid = json.loads(args[5])["id"]
+    sender, thread = {{"R-ME": ("Me <{MY}>", "T-DIGEST"), "R-EVE": ("Eve <eve@evil.example>", "T-DIGEST")}}[mid]
+    print(json.dumps({{"threadId": thread, "payload": {{"headers": [{{"name": "From", "value": sender}}]}}}}))
+else:
+    print(json.dumps({{"id": "SENT-1", "threadId": "NEW"}}))
+""")
+    fake.chmod(0o755)
+    saved = (snd.ALLOWED_ROOT, snd._my_email_from_config, os.environ.get("GWS"))
+    snd.ALLOWED_ROOT, snd._my_email_from_config, os.environ["GWS"] = root, (lambda: MY), str(fake)
+    try:
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc_ok = snd.main(["nudge", "--digest-file", str(digest), "--index", "1", "--reply-message-id", "R-ME"])
+            rc_eve = snd.main(["nudge", "--digest-file", str(digest), "--index", "1", "--reply-message-id", "R-EVE"])
+    finally:
+        snd.ALLOWED_ROOT, snd._my_email_from_config = saved[0], saved[1]
+        if saved[2] is None:
+            os.environ.pop("GWS", None)
+        else:
+            os.environ["GWS"] = saved[2]
+    sends = [json.loads(l) for l in log.read_text().splitlines() if "+send" in l]
+    check("nudge main: your reply sends exactly the drafted nudge", (rc_ok, sends[:1]),
+          (0, [["gmail", "+send", "--to", "alex@example.com", "--subject", "Quick nudge", "--body", "Any update on the memo?"]]))
+    check("nudge main: a third-party trigger sends nothing (exit 2)", (rc_eve, len(sends)), (2, 1))
+
 # ── report ────────────────────────────────────────────────────────────────────
 failed = [r for r in results if not r[1]]
 for name, ok, detail in results:

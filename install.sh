@@ -110,6 +110,9 @@ mkdir -p ~/.local/bin
 cp "$SCRIPT_DIR/scripts/claude-tcc-unstick" ~/.local/bin/claude-tcc-unstick
 chmod +x ~/.local/bin/claude-tcc-unstick
 ok "claude-tcc-unstick installed to ~/.local/bin/. Run it when a macOS TCC prompt re-fires for an adhoc-signed binary."
+cp "$SCRIPT_DIR/scripts/briefings-gws-login" ~/.local/bin/briefings-gws-login
+chmod +x ~/.local/bin/briefings-gws-login
+ok "briefings-gws-login installed to ~/.local/bin/ (signs gws in with read + send-only access)."
 
 # ── Step 5: gws ──────────────────────────────────────────────────────────────
 echo ""
@@ -133,7 +136,7 @@ echo -e "${YELLOW}Tip:${NC} If Chrome has multiple Google accounts signed in,"
 echo "double-check that you select the right one."
 echo ""
 read -rp "Press Enter to open the Google sign-in..."
-gws auth login
+~/.local/bin/briefings-gws-login
 
 echo ""
 info "Testing Google Calendar access..."
@@ -141,7 +144,7 @@ if gws calendar +agenda > /dev/null 2>&1; then
     ok "Google Calendar connected."
 else
     warn "Could not verify calendar access."
-    warn "If briefings don't work, run: gws auth login"
+    warn "If briefings don't work, run: briefings-gws-login"
 fi
 
 # ── Step 7: Your email and company domain ────────────────────────────────────
@@ -439,7 +442,17 @@ settings_path = os.path.join(os.environ['HOME'], '.claude', 'settings.json')
 home = os.environ['HOME']
 
 REQUIRED = [
-    "Bash(gws *)", "Bash(python3 *)", "Bash(curl *)", "Bash(date *)",
+    # Read-only gws commands only. Sends go through briefings_mcp.send, so a run
+    # steered by a crafted email can't write to Gmail or Drive, or mail anyone the
+    # user didn't ask it to. No blanket python3/curl: either would reach Google or
+    # the network around these rules (removed 2026-12-18).
+    "Bash(gws calendar events list *)", "Bash(gws calendar events get *)",
+    "Bash(gws gmail users threads get *)", "Bash(gws gmail users messages list *)",
+    "Bash(gws gmail users messages get *)", "Bash(gws gmail +read *)",
+    "Bash(gws drive files list *)", "Bash(gws drive files get *)", "Bash(gws drive files export *)",
+    "Bash(~/.briefings/venv/bin/python3 -m briefings_mcp.transcripts *)",
+    "Bash(~/.briefings/venv/bin/python3 -m briefings_mcp.cycle_plan *)",
+    "Bash(date *)",
     "Bash(ls *)", "Bash(find *)", "Bash(grep *)", "Bash(mv *)",
     "Bash(chmod *)", "Bash(cat *)", "Bash(readlink *)", "Bash(echo *)",
     "Bash(sqlite3 *)",

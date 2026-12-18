@@ -436,13 +436,13 @@ If nothing needs doing, it exits without invoking Claude. In practice this skips
 ```bash
 launchctl list | grep briefings    # Is the scheduler loaded?
 tail -50 ~/Briefings/scheduler.log # What did the last few runs do?
-gws auth login                     # Re-authenticate Google
+briefings-gws-login                # Re-authenticate Google (read + send-only access)
 claude                             # Open Claude Code interactively to debug
 ```
 
 Common issues:
 
-- **No briefings arriving**: confirm `launchctl list | grep briefings` shows the job, then check the log. If the log says "auth check failed", run `gws auth login`.
+- **No briefings arriving**: confirm `launchctl list | grep briefings` shows the job, then check the log. If the log says "auth check failed", run `briefings-gws-login`.
 - **Log says "Claude Code session expired" or "Keychain token was rejected"**: Claude itself is signed out, not Google. Set up or renew the one-year token as described in [Keep Claude signed in for the scheduler](#keep-claude-signed-in-for-the-scheduler).
 - **gws auth keeps expiring**: gws uses bundled OAuth credentials. If your Workspace admin restricts third-party OAuth apps, you may need a custom client (out of scope here).
 - **"command not found: /briefing"**: close and reopen Claude Code so it picks up the newly-installed slash command.

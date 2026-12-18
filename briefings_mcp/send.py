@@ -13,6 +13,7 @@ can match (update.sh installs it):
     ~/.briefings/venv/bin/python3 -m briefings_mcp.send self  --subject S --html-file F
     ~/.briefings/venv/bin/python3 -m briefings_mcp.send self  --subject S --markdown-file F
     ~/.briefings/venv/bin/python3 -m briefings_mcp.send reply --message-id ID --html-file F
+    ~/.briefings/venv/bin/python3 -m briefings_mcp.send nudge --digest-file F --index N --reply-message-id ID
 
 It is deliberately narrower than gws:
 - `self` always sends to MY_EMAIL from ~/.briefings_config; there is no --to.
@@ -21,8 +22,12 @@ It is deliberately narrower than gws:
   to a third party on the thread.
 - body files must live under ~/Briefings/, so it can't be pointed at other
   local files.
-Mail to anyone else (digest nudges) stays on plain `gws gmail +send`, where the
-classifier's check is the right one.
+- `nudge` is the only path to anyone else. It sends the Nth pre-drafted nudge
+  from an awaiting-digest file, taking recipient, subject and body from that
+  file rather than the command line, and only when --reply-message-id is the
+  user's own reply on that digest's thread. Raw `gws gmail +send` to other
+  people used to be allowed by a blanket `Bash(gws *)` rule, so a run steered by
+  a crafted email could have mailed anyone; removing that rule needs this.
 
 Prints gws's JSON response (with `id` and `threadId`) on success, exit 0.
 Exit 2 on a refused request, 1 on a send failure.
@@ -33,6 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -48,8 +54,9 @@ class Refused(Exception):
     pass
 
 
-def body_path(raw: str, root: Path = ALLOWED_ROOT) -> Path:
+def body_path(raw: str, root: Optional[Path] = None) -> Path:
     """Resolve a body file and refuse anything outside `root` (symlinks resolved)."""
+    root = root or ALLOWED_ROOT
     p = Path(raw).expanduser().resolve()
     if root.resolve() not in p.parents:
         raise Refused(f"body file must be under {root}: {raw}")
@@ -72,25 +79,72 @@ def _gws(gws: str, args: list[str], timeout: int = 60) -> tuple[int, str]:
     return p.returncode, p.stdout + (p.stderr if p.returncode else "")
 
 
-def _message_from(gws: str, message_id: str) -> str:
+def _message_meta(gws: str, message_id: str) -> tuple[str, str]:
+    """Return (From header, threadId) for a message."""
     rc, out = _gws(gws, ["gmail", "users", "messages", "get", "--params", json.dumps({
         "userId": "me", "id": message_id, "format": "metadata", "metadataHeaders": ["From"]})])
     data = _parse_gws_output(out) or {}
     if rc != 0 or "error" in data:
         raise Refused(f"could not read message {message_id}: {out.strip()[:200]}")
+    sender = ""
     for h in (data.get("payload") or {}).get("headers") or []:
         if (h.get("name") or "").lower() == "from":
-            return h.get("value") or ""
-    return ""
+            sender = h.get("value") or ""
+            break
+    return sender, data.get("threadId") or ""
+
+
+def _message_from(gws: str, message_id: str) -> str:
+    return _message_meta(gws, message_id)[0]
+
+
+_ADDRESS = re.compile(r"^[^@\s,;<>\"']+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
+
+
+def load_nudge(digest_file: str, index: int, root: Optional[Path] = None) -> tuple[str, dict]:
+    """Return (digest thread_id, nudge) for the 1-based `index` in an awaiting-digest file."""
+    path = body_path(digest_file, root)
+    if not path.name.endswith("-awaiting-digest.md"):
+        raise Refused(f"not an awaiting-digest file: {path.name}")
+    fields = {}
+    for line in path.read_text().splitlines():
+        key, sep, value = line.partition(":")
+        if sep and key.strip() in ("thread_id", "nudges"):
+            fields[key.strip()] = value.strip()
+    try:
+        nudges = json.loads(fields.get("nudges") or "[]")
+    except ValueError:
+        raise Refused(f"unreadable nudges in {path.name}")
+    if not isinstance(nudges, list) or not 1 <= index <= len(nudges):
+        raise Refused(f"no nudge #{index} in {path.name} ({len(nudges) if isinstance(nudges, list) else 0} drafted)")
+    nudge = nudges[index - 1]
+    if not isinstance(nudge, dict) or not all(isinstance(nudge.get(k), str) and nudge.get(k) for k in ("to", "subject", "body")):
+        raise Refused(f"nudge #{index} is incomplete")
+    if not _ADDRESS.match(nudge["to"].strip()):
+        raise Refused(f"nudge #{index} recipient is not a single address: {nudge['to']!r}")
+    if not fields.get("thread_id"):
+        raise Refused(f"{path.name} has no thread_id")
+    return fields["thread_id"], nudge
+
+
+def check_nudge_trigger(from_header: str, reply_thread: str, digest_thread: str, my_email: str) -> None:
+    check_reply_target(from_header, my_email)
+    if reply_thread != digest_thread:
+        raise Refused("the triggering reply is not on this digest's thread")
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="Email the user (only the user).")
+    ap = argparse.ArgumentParser(description="Email the user, or send a digest nudge the user asked for.")
     sub = ap.add_subparsers(dest="mode", required=True)
     s = sub.add_parser("self", help="new email to MY_EMAIL")
     s.add_argument("--subject", required=True)
     r = sub.add_parser("reply", help="reply on a thread to a message MY_EMAIL sent")
     r.add_argument("--message-id", required=True)
+    n = sub.add_parser("nudge", help="send a pre-drafted digest nudge to its recipient")
+    n.add_argument("--digest-file", required=True, help="the ~/Briefings/*-awaiting-digest.md file the reply belongs to")
+    n.add_argument("--index", type=int, required=True, help="1-based nudge number from `send: N`")
+    n.add_argument("--reply-message-id", required=True, help="the user's reply on the digest thread that asked for it")
+    n.add_argument("--dry-run", action="store_true", help="pass --dry-run to gws; nothing is sent")
     for p in (s, r):
         body = p.add_mutually_exclusive_group(required=True)
         body.add_argument("--html-file")
@@ -104,7 +158,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         if not my_email:
             raise Refused("MY_EMAIL missing from ~/.briefings_config")
-        if args.html_file:
+        if args.mode == "nudge":
+            thread_id, nudge = load_nudge(args.digest_file, args.index)
+            sender, reply_thread = _message_meta(gws, args.reply_message_id)
+            check_nudge_trigger(sender, reply_thread, thread_id, my_email)
+            cmd = ["gmail", "+send", "--to", nudge["to"].strip(), "--subject", nudge["subject"], "--body", nudge["body"]]
+            html = False
+        elif args.html_file:
             body, html = body_path(args.html_file).read_text(), True
         elif args.markdown_file:
             from .render import md_to_html
@@ -114,7 +174,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.mode == "reply":
             check_reply_target(_message_from(gws, args.message_id), my_email)
             cmd = ["gmail", "+reply", "--message-id", args.message_id, "--body", body]
-        else:
+        elif args.mode == "self":
             cmd = ["gmail", "+send", "--to", my_email, "--subject", args.subject, "--body", body]
     except Refused as e:
         print(f"REFUSED: {e}", file=sys.stderr)
