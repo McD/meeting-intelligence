@@ -20,6 +20,11 @@ The companion `scripts/dedup_ledger.py` cleans up duplicates already on disk.
 `append` also applies the user's transcription corrections (`corrections.json` beside the
 ledger) so a misheard product name doesn't split one topic into two tags.
 `scripts/apply_corrections.py` applies them to entries already on disk.
+
+`purge_older_than` deletes whole entries past a retention window. The scheduler's Monday
+housekeeping calls it with 60 days, because Google's Workspace AI Tools Addendum (enforced
+from 2027-02-01) bars keeping data derived from Workspace indefinitely. Every reader looks
+back 60 days or less, so the purge never removes anything a briefing or digest would show.
 """
 
 from __future__ import annotations
@@ -29,7 +34,7 @@ import os
 import re
 import sys
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
@@ -205,6 +210,19 @@ def append(entry: dict) -> None:
         os.fsync(f.fileno())
 
 
+def _rewrite(lines_out: list[str]) -> None:
+    """Replace the ledger with `lines_out` via a tmp file in the same directory plus
+    os.replace, so a crash mid-write leaves the old file intact."""
+    tmp_path = LEDGER_PATH.with_suffix(".jsonl.tmp")
+    with _restricted_umask():
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            f.writelines(lines_out)
+            f.flush()
+            os.fsync(f.fileno())
+    os.chmod(tmp_path, _FILE_MODE)
+    os.replace(tmp_path, LEDGER_PATH)
+
+
 def update_commitment_state(entry_id: str, new_state: str) -> bool:
     """Mutate one commitment entry's `state` field in place.
 
@@ -255,14 +273,7 @@ def update_commitment_state(entry_id: str, new_state: str) -> bool:
     if not matched:
         return False
 
-    tmp_path = LEDGER_PATH.with_suffix(".jsonl.tmp")
-    with _restricted_umask():
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            f.writelines(lines_out)
-            f.flush()
-            os.fsync(f.fileno())
-    os.chmod(tmp_path, _FILE_MODE)
-    os.replace(tmp_path, LEDGER_PATH)
+    _rewrite(lines_out)
     return True
 
 
@@ -315,15 +326,46 @@ def update_commitment_owner(entry_id: str, new_owner: str) -> bool:
     if not matched:
         return False
 
-    tmp_path = LEDGER_PATH.with_suffix(".jsonl.tmp")
-    with _restricted_umask():
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            f.writelines(lines_out)
-            f.flush()
-            os.fsync(f.fileno())
-    os.chmod(tmp_path, _FILE_MODE)
-    os.replace(tmp_path, LEDGER_PATH)
+    _rewrite(lines_out)
     return True
+
+
+def purge_older_than(days: int, now: datetime | None = None) -> int:
+    """Delete every entry whose `created_at` is more than `days` days before `now`.
+
+    Returns the number of entries removed; the file is left untouched when that is 0.
+    Entries whose `created_at` won't parse are kept: losing data to a format quirk is
+    worse than keeping one entry too long. Kept lines are preserved byte-for-byte.
+    Atomic rewrite, safe under the single-writer guarantee.
+    """
+    if days < 1:
+        raise ValueError(f"days must be >= 1, got {days}")
+    if not LEDGER_PATH.exists():
+        return 0
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+
+    removed = 0
+    lines_out: list[str] = []
+    with open(LEDGER_PATH, "r", encoding="utf-8") as f:
+        for raw_line in f:
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            created = json.loads(stripped).get("created_at", "")
+            try:
+                created_dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
+                if created_dt.tzinfo is None:
+                    created_dt = created_dt.replace(tzinfo=timezone.utc)
+            except (AttributeError, TypeError, ValueError):
+                created_dt = None
+            if created_dt is not None and created_dt < cutoff:
+                removed += 1
+                continue
+            lines_out.append(raw_line if raw_line.endswith("\n") else raw_line + "\n")
+
+    if removed:
+        _rewrite(lines_out)
+    return removed
 
 
 def iter_entries(since: date | None = None) -> Iterator[dict]:

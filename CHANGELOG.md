@@ -8,6 +8,15 @@ All notable changes to meeting-intelligence are noted here. The format is loosel
 
 ### Changed
 
+- **Ledger entries older than 60 days are now deleted** (`ledger.purge_older_than`).
+  The Monday housekeeping runs it after auto-expiry, then drops the
+  `decisions.db` cache so purged entries don't linger there, and the weekly
+  health email reports the count. Google's Workspace AI Tools Addendum,
+  enforced from 2027-02-01, bars keeping data derived from Workspace
+  indefinitely. Every ledger reader already looks back 60 days or less, so
+  briefings and digests are unaffected; searching the ledger for older
+  decisions is what goes. Export anything you want to keep before upgrading.
+  The 30-day file cleanup also covers `~/Briefings/.outbox` and `.tmp` now.
 - **Scheduler decisions moved from prose to code** (`briefings_mcp/cycle_plan.py`).
   Which events are real meetings, which already have a follow-up, whether the
   75-minute transcript grace has passed, which awaiting threads have an

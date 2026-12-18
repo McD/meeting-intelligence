@@ -216,6 +216,20 @@ else
     fail "smoke_test_cycle_plan.py" "no Python venv available"
 fi
 
+# ── 4d. Ledger retention purge ──────────────────────────────────────────────
+section "4d. Ledger retention purge (briefings_mcp.ledger.purge_older_than)"
+
+if [ -n "$TEST_PY" ]; then
+    if "$TEST_PY" "$SCRIPT_DIR/scripts/smoke_test_purge.py" >/tmp/purge_smoke.out 2>&1; then
+        pass "smoke_test_purge.py — 60-day cutoff, unparseable dates kept, atomic rewrite, no-op leaves file untouched"
+    else
+        fail "smoke_test_purge.py" "see /tmp/purge_smoke.out"
+        grep FAIL /tmp/purge_smoke.out | head -20 | sed 's/^/      /'
+    fi
+else
+    fail "smoke_test_purge.py" "no Python venv available"
+fi
+
 # ── 5. U4 stdio boot test (FastMCP JSON-RPC protocol cleanliness) ───────────
 section "5. U4 stdio boot test (MCP protocol stays clean)"
 

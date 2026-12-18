@@ -113,6 +113,8 @@ def build_report(log_lines: Iterable[str], now: datetime, plan: Optional[dict], 
         hk.append(f"Removed {housekeeping['cleaned']} state and briefing files older than 30 days.")
     if housekeeping.get("expired") is not None:
         hk.append(f"Auto-expired {housekeeping['expired']} stale commitment(s) from the ledger.")
+    if housekeeping.get("purged") is not None:
+        hk.append(f"Deleted {housekeeping['purged']} ledger entries older than 60 days.")
     if housekeeping.get("token_expires"):
         hk.append(f"The scheduler's Claude token expires around {housekeeping['token_expires']}.")
     if hk:
@@ -150,6 +152,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--briefing-dir", default=os.path.expanduser("~/Briefings"))
     ap.add_argument("--cleaned", type=int)
     ap.add_argument("--expired", type=int)
+    ap.add_argument("--purged", type=int)
     ap.add_argument("--token-expires", default="")
     args = ap.parse_args(argv)
 
@@ -167,7 +170,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         plan = None
     flags = attention.records_since(bdir / attention.RECORD_FILE, now - timedelta(days=7))
     subject, body = build_report(log_lines, now, plan, flags, {
-        "cleaned": args.cleaned, "expired": args.expired, "token_expires": args.token_expires})
+        "cleaned": args.cleaned, "expired": args.expired, "purged": args.purged, "token_expires": args.token_expires})
     print(json.dumps({"subject": subject, "html": body}))
     return 0
 
