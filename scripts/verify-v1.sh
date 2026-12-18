@@ -230,6 +230,20 @@ else
     fail "smoke_test_purge.py" "no Python venv available"
 fi
 
+# ── 4e. Transcript freshness ────────────────────────────────────────────────
+section "4e. Transcript freshness (briefings_mcp.transcripts)"
+
+if [ -n "$TEST_PY" ]; then
+    if "$TEST_PY" "$SCRIPT_DIR/scripts/smoke_test_transcripts.py" >/tmp/transcripts_smoke.out 2>&1; then
+        pass "smoke_test_transcripts.py — carried-over notes STALE, today's FRESH, early join allowed, unreadable UNKNOWN"
+    else
+        fail "smoke_test_transcripts.py" "see /tmp/transcripts_smoke.out"
+        grep FAIL /tmp/transcripts_smoke.out | head -20 | sed 's/^/      /'
+    fi
+else
+    fail "smoke_test_transcripts.py" "no Python venv available"
+fi
+
 # ── 5. U4 stdio boot test (FastMCP JSON-RPC protocol cleanliness) ───────────
 section "5. U4 stdio boot test (MCP protocol stays clean)"
 
