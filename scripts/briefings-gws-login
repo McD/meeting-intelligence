@@ -18,4 +18,11 @@ SCOPES+=",https://www.googleapis.com/auth/documents.readonly"
 SCOPES+=",openid,email,profile"
 
 GWS="$(command -v gws || echo /opt/homebrew/bin/gws)"
+
+# gws keeps using a cached access token after a new login. If the old grant was
+# revoked first (myaccount.google.com/connections), every call then fails with
+# 401 until that token expires, as it did on 2026-12-18. The cache is rebuilt
+# from the new credentials on the next call.
+rm -f "$HOME/.config/gws/token_cache.json"
+
 exec "$GWS" auth login --scopes "$SCOPES"
